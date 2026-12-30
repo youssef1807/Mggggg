@@ -40,9 +40,9 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Syne',
 .sync-banner{background:#22c55e14;border-bottom:1px solid #22c55e33;padding:6px 16px;font-size:11px;font-weight:700;color:var(--green);display:flex;align-items:center;gap:6px;flex-shrink:0;}
 .sync-banner.offline{background:#ef444414;border-color:#ef444433;color:var(--red);}
 .sync-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0;}
-.hdr{background:var(--bg2);border-bottom:1px solid var(--border);padding:calc(var(--safe-top)+10px) 16px 10px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0;}
+.hdr{background:var(--bg2);border-bottom:1px solid var(--border);padding:calc(var(--safe-top) + 10px) 16px 10px;display:flex;flex-wrap:wrap;row-gap:8px;align-items:center;justify-content:space-between;flex-shrink:0;}
 .hdr-title{display:flex;align-items:center;gap:8px;font-weight:800;font-size:16px;letter-spacing:.5px;}
-.hdr-right{display:flex;align-items:center;gap:6px;}
+.hdr-right{display:flex;align-items:center;gap:6px;margin-left:auto;}
 .role-badge{font-size:10px;font-weight:700;padding:3px 8px;border-radius:99px;}
 .role-admin{background:#8b5cf622;color:var(--violet);border:1px solid #8b5cf644;}
 .role-employe{background:#3b82f622;color:var(--blue);border:1px solid #3b82f644;}
@@ -234,12 +234,13 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Syne',
 </nav>
 <!-- MORE MENU -->
 <div id="more-menu" style="display:none;position:fixed;bottom:calc(56px + env(safe-area-inset-bottom));left:0;right:0;background:var(--bg2);border-top:2px solid var(--border);z-index:99;padding:10px 0;box-shadow:0 -4px 20px #000a">
-<div style="display:flex;justify-content:space-around;padding:0 8px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-around;padding:0 8px">
 <button class="nav-btn" id="nav-produits" onclick="goTab('produits');closeMoreMenu()" style="display:none;min-width:60px"><span class="ico">📦</span><span class="lbl">Produits</span></button>
 <button class="nav-btn" id="nav-stats" onclick="goTab('stats');closeMoreMenu()" style="display:none;min-width:60px"><span class="ico">📈</span><span class="lbl">Stats</span></button>
 <button class="nav-btn" id="nav-depenses" onclick="goTab('depenses');closeMoreMenu()" style="display:none;min-width:60px"><span class="ico">💸</span><span class="lbl">Dépenses</span></button>
 <button class="nav-btn" id="nav-historique" onclick="goTab('historique');closeMoreMenu()" style="min-width:60px"><span class="ico">🗂</span><span class="lbl">Histo</span></button>
 <button class="nav-btn" id="nav-investisseurs" onclick="goTab('investisseurs');closeMoreMenu()" style="display:none;min-width:60px"><span class="ico">🏛️</span><span class="lbl">Emprunts</span></button>
+<button class="nav-btn" id="nav-sauvegarde" onclick="closeMoreMenu();openResetMenu()" style="display:none;min-width:60px"><span class="ico">💾</span><span class="lbl">Sauver</span></button>
 </div>
 </div>
 </div>
@@ -718,6 +719,7 @@ document.getElementById("nav-depenses").style.display=role==="admin"?"flex":"non
 document.getElementById("nav-caisse").style.display=role==="admin"?"flex":"none";
 document.getElementById("nav-commandes").style.display=role==="admin"?"flex":"none";
 document.getElementById("nav-investisseurs").style.display=role==="admin"?"flex":"none";
+document.getElementById("nav-sauvegarde").style.display=role==="admin"?"flex":"none";
 document.getElementById("nav-credits").style.display="flex";
 document.getElementById("btn-stock").style.display=role==="admin"?"inline-flex":"none";
 document.getElementById("btn-reset").style.display=role==="admin"?"inline-flex":"none";
@@ -1218,49 +1220,76 @@ function _vtPuffsNums(s){
   }
   return out;
 }
-function _vtMatchProduct(text,products,pct){
+function _vtWords(s){
+  return (_vtNorm(s).match(/[a-z]{3,}/g)||[]).filter(w=>!/^(puffs?|gros|detail|credit|cadeau|offert|gratuit)$/.test(w));
+}
+// 1 = identique, 0.8 = presque identique (faute de frappe ou de lecture), 0 = différent
+function _vtSim(a,b){
+  if(a===b)return 1;
+  const n=Math.max(a.length,b.length);
+  return n>3&&_vtLev(a,b)<=(n<=5?1:2)?0.8:0;
+}
+// Compare les mots de la ligne à ceux d'un produit ("Flux Box" = "fluxbox")
+function _vtCompare(lw,pw){
+  const l=lw.map(()=>0),p=pw.map(()=>0);
+  const put=(arr,k,v)=>{if(v>arr[k])arr[k]=v;};
+  for(let i=0;i<lw.length;i++)for(let j=0;j<pw.length;j++){
+    let v=_vtSim(lw[i],pw[j]);
+    if(v){put(l,i,v);put(p,j,v);}
+    if(j+1<pw.length&&(v=_vtSim(lw[i],pw[j]+pw[j+1]))){put(l,i,v);put(p,j,v);put(p,j+1,v);}
+    if(i+1<lw.length&&(v=_vtSim(lw[i]+lw[i+1],pw[j]))){put(l,i,v);put(l,i+1,v);put(p,j,v);}
+  }
+  return {score:l.reduce((a,b)=>a+b,0),lineLeft:l.filter(x=>!x).length,prodLeft:p.filter(x=>!x).length,
+    onlyBrand:p.every((x,k)=>k===0||!x)};
+}
+// Renvoie {p: produit sûr ou null, options: produits possibles si on hésite}
+function _vtFindProduct(text,products,pct){
   const t=_vtNorm(text).replace(/^\s*\d{1,3}\s+/,"");
-  const words=(t.match(/[a-z]{3,}/g)||[]).filter(w=>w!=="puffs"&&w!=="puff");
-  const nums=_vtPuffsNums(t);
-  const lim=(x,w)=>Math.max(x.length,w.length)<=5?1:2;
-  const cands=[];let bestScore=0;
+  const lw=_vtWords(t),nums=_vtPuffsNums(t);
+  let pool=[];
   for(const p of products){
-    const pn=_vtNorm(p.name);
-    const pw=(pn.match(/[a-z]{3,}/g)||[]).filter(w=>w!=="puffs"&&w!=="puff");
-    let brand=false;
-    for(const w of words){for(const x of pw){
-      if(w===x||_vtLev(w,x)<=lim(x,w)){brand=true;}
-    }}
-    const pnums=_vtPuffsNums(pn);
-    const puffs=nums.some(n=>pnums.includes(n));
-    const score=(brand?2:0)+(puffs?2:0);
-    if(score<=0)continue;
-    if(score>bestScore){bestScore=score;cands.length=0;}
-    if(score===bestScore)cands.push({p,brand,pn});
+    const pnums=_vtPuffsNums(p.name);
+    const c=_vtCompare(lw,_vtWords(p.name));
+    if(!c.score)continue;
+    c.p=p;c.pn=_vtNorm(p.name);
+    c.puffs=nums.some(n=>pnums.includes(n));
+    c.conflict=nums.length>0&&pnums.length>0&&!c.puffs;
+    pool.push(c);
   }
-  if(!cands.length||bestScore<2)return null;
-  let pool=cands;
+  if(!pool.length)return {p:null,options:[]};
+  // 1. le plus de mots en commun (le modèle départage les produits d'une même marque)
+  const best=Math.max(...pool.map(c=>c.score));
+  pool=pool.filter(c=>c.score>=best-0.001);
+  const keep=f=>{const k=pool.filter(f);if(k.length)pool=k;};
+  // 2. même nombre de puffs
+  if(nums.length)keep(c=>c.puffs);
+  // 3. produit "10%" si la ligne a un pourcentage, sinon produit sans %
   if(pool.length>1){
-    // départage : produit "10%" si la ligne a un pourcentage, sinon produit sans %
-    const withPct=pool.filter(c=>/%/.test(c.pn));
-    const noPct=pool.filter(c=>!/%/.test(c.pn));
     if(pct){
-      const exact=pool.filter(c=>c.pn.replace(/\s/g,"").indexOf(pct+"%")>=0);
-      pool=exact.length?exact:withPct;
-    }else{
-      pool=noPct;
-    }
+      keep(c=>/%/.test(c.pn));
+      keep(c=>new RegExp("(^|[^\\d.,])"+pct+"%").test(c.pn.replace(/\s*%/g,"%")));
+    }else keep(c=>!/%/.test(c.pn));
   }
-  if(pool.length!==1)return null;
+  // 4. nom complet identique ("Leder" plutôt que "Leder Pro")
+  if(pool.length>1)keep(c=>c.prodLeft===0);
+  const options=pool.map(c=>c.p);
+  if(pool.length!==1)return {p:null,options};
   const c=pool[0];
-  if(bestScore>=4)return c.p;
-  return c.brand?c.p:null;
+  // seule la marque correspond, mais le modèle est différent : on ne devine pas
+  if(c.conflict||(c.onlyBrand&&c.lineLeft&&c.prodLeft&&!c.puffs))return {p:null,options};
+  return {p:c.p,options};
+}
+function _vtUnknownLabel(name,qty,price,options){
+  const n=/[A-Za-zÀ-ÿ]/.test(name)?name:("(nom illisible) "+(name?name+" ":"")+qty+" × "+price+" F");
+  if(!options.length)return !/^\(nom/.test(n)?n+" → aucun produit avec ce nom dans Produits":n;
+  return n+" → "+(options.length>1?"plusieurs possibles : ":"proche de : ")+options.slice(0,3).map(p=>p.name).join(" / ")+(options.length>3?" …":"");
 }
 function parseWhatsappReport(text,products){
   const lines=String(text||"").split(/\r?\n/);
   const ventes=[];const unknown=[];
   let client="",gros=false,gift=false,credit=false,depot=false;
   const reset=()=>{client="";gros=false;gift=false;credit=false;depot=false;};
+  let prev=null; // ligne d'avant, si WhatsApp a coupé "produit" et "1*7000" sur deux lignes
   const priceRe=/(?:^|[^\d.,])(\d{1,3})\s*[*xX×✕]\s*(\d{1,3}(?:[.,\s]\d{3})+|\d+)\s*(?:F|f|fcfa|cfa)?/;
   const flags=(s)=>{
     const t=_vtNorm(s);
@@ -1280,31 +1309,46 @@ function parseWhatsappReport(text,products){
       else{
         const m=line.match(priceRe);
         if(m){
-          flags(line);
           const qty=Math.max(1,parseInt(m[1],10));
           const price=parseInt(m[2].replace(/[^\d]/g,""),10);
           const nameRaw=line.slice(0,m.index+(m[0].length-m[0].replace(/^[^\d]/,"").length));
           const pm=nameRaw.match(/(\d{1,2})\s*%/);
-          const nameTxt=nameRaw.replace(/\d{1,2}\s*%/g," ").trim();
-          const p=_vtMatchProduct(nameTxt,products,pm?pm[1]:"");
+          let nameTxt=nameRaw.replace(/\d{1,2}\s*%/g," ").replace(/^[^0-9A-Za-zÀ-ÿ]+|[^0-9A-Za-zÀ-ÿ]+$/g,"");
+          let pct=pm?pm[1]:"";
+          let found=_vtFindProduct(nameTxt,products,pct);
+          if(!/[A-Za-zÀ-ÿ]{3,}/.test(nameTxt)&&prev){
+            const pp=prev.line.match(/(\d{1,2})\s*%/);
+            const joined=(prev.line.replace(/\d{1,2}\s*%/g," ")+" "+nameTxt).trim();
+            const f2=_vtFindProduct(joined,products,pct||(pp?pp[1]:""));
+            if(f2.p){
+              found=f2;nameTxt=joined;
+              client=prev.client;gros=prev.gros;gift=prev.gift;credit=prev.credit;depot=prev.depot;
+              flags(prev.line);
+            }
+          }
+          flags(line);prev=null;
+          const p=found.p;
           const v={productId:p?String(p.id):"",productName:p?p.name:nameTxt,qty,price:gift?0:price,
             type:depot?"depot":(gros?"gros":"detail"),depotNom:"",isGift:gift,isCredit:credit,clientCredit:credit?client:""};
-          ventes.push(v);if(!p)unknown.push(nameTxt);
+          ventes.push(v);if(!p)unknown.push(_vtUnknownLabel(nameTxt,qty,price,found.options));
         }else if(gift&&/^\s*\d{1,3}\s+[A-Za-zÀ-ÿ]/.test(line)){
           const qty=Math.max(1,parseInt(line.match(/^\s*(\d{1,3})/)[1],10));
           const nameTxt=line.replace(/^\s*\d{1,3}\s+/,"").trim();
-          const p=_vtMatchProduct(nameTxt,products);
+          const gp=nameTxt.match(/(\d{1,2})\s*%/);
+          const found=_vtFindProduct(nameTxt.replace(/\d{1,2}\s*%/g," "),products,gp?gp[1]:"");
+          const p=found.p;prev=null;
           ventes.push({productId:p?String(p.id):"",productName:p?p.name:nameTxt,qty,price:0,type:"detail",depotNom:"",isGift:true,isCredit:false,clientCredit:""});
-          if(!p)unknown.push(nameTxt);
+          if(!p)unknown.push(_vtUnknownLabel(nameTxt,qty,0,found.options));
         }else if(/[A-Za-zÀ-ÿ]{2,}/.test(line)){
           // ligne d'en-tête : nouveau message
+          prev={line,client,gros,gift,credit,depot};
           reset();flags(line);
           client=line.replace(/[\(\[\{].*?[\)\]\}]/g," ").replace(/[\(\[\{\)\]\}]/g," ").replace(/(^|\s)(cr[eé]dit|credit|dette|doit|cr)(?=\s|$)/gi," ").replace(/\s+/g," ").trim();
           if(/^(hier|aujourd)/.test(_vtNorm(client)))reset();
         }
       }
     }
-    if(hadTime)reset();
+    if(hadTime){reset();prev=null;}
   }
   return {ventes,unknown};
 }
